@@ -1,4 +1,7 @@
 import express from "express";
+import type {NextFunction, Request, Response} from "express";
+import {log} from "./logger";
+import {metricsHandler, metricsMiddleware} from "./metrics";
 
 type Product = {
   id: number;
@@ -8,10 +11,13 @@ type Product = {
 
 const app = express();
 app.use(express.json());
+app.use(metricsMiddleware);
 
 const products: Product[] = [];
 
-app.get("/products", (req, res) => {
+app.get("/metrics", metricsHandler);
+
+app.get("/products", (_, res) => {
   res.json(products);
 });
 
@@ -56,6 +62,22 @@ app.delete("/products/:id", (req, res) => {
   res.status(204).send();
 });
 
+app.get("/throw-exception", () => {
+  throw new Error("Exceção de teste lançada em /throw-exception");
+});
+
+app.use((err: Error, req: Request, res: Response, _next: NextFunction) => {
+  log({
+    level: "ERROR",
+    action: `${req.method} ${req.path}`,
+    error_code: "INTERNAL_ERROR",
+    message: err.message,
+    stack: err.stack,
+  });
+
+  res.status(500).json({message: "Erro interno"});
+});
+
 if (process.env.NODE_ENV !== "test") {
   app.listen(3000, () => {
     console.log("Servidor rodando na porta 3000");
@@ -63,8 +85,3 @@ if (process.env.NODE_ENV !== "test") {
 }
 
 export default app;
-
-
-
-
-
