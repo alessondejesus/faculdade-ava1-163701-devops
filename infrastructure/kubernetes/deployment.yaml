@@ -3,7 +3,12 @@ kind: Deployment
 metadata:
   name: api
 spec:
-  replicas: 1
+  replicas: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1         # no máximo 1 pod a mais durante a troca
+      maxUnavailable: 0   # nunca fica com menos pods prontos que o normal
   selector:
     matchLabels:
       app: api
@@ -25,6 +30,12 @@ spec:
             httpGet:
               path: /products
               port: 3000
+          readinessProbe:
+            httpGet:
+              path: /products
+              port: 3000
+            initialDelaySeconds: 2
+            periodSeconds: 3
 ---
 apiVersion: v1
 kind: Service

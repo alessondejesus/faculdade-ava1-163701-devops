@@ -7,8 +7,9 @@ on:
     branches: [main, develop]
 
 jobs:
-  lint:
-    name: Lint
+  # 1. Build: lint + compilação
+  build:
+    name: Build
     runs-on: ubuntu-latest
 
     steps:
@@ -27,9 +28,20 @@ jobs:
       - name: Rodar o lint
         run: npm run lint
 
+      - name: Compilar o projeto
+        run: npm run build
+
+      - name: Salvar o artefato
+        uses: actions/upload-artifact@v5
+        with:
+          name: dist
+          path: dist
+
+  # 2. Testes
   test:
     name: Testes
     runs-on: ubuntu-latest
+    needs: [build]
 
     steps:
       - name: Baixar o código
@@ -47,10 +59,26 @@ jobs:
       - name: Rodar testes
         run: npm test
 
-  build:
-    name: Build
+  # 3. SAST: analisa o código-fonte
+  sast:
+    name: SAST (Semgrep)
     runs-on: ubuntu-latest
-    needs: [lint, test]
+    needs: [test]
+    container:
+      image: semgrep/semgrep
+
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v5
+
+      - name: Rodar o Semgrep
+        run: semgrep scan --config p/javascript --config p/typescript --error
+
+  # 4. SCA: analisa as dependências
+  sca:
+    name: SCA (npm audit)
+    runs-on: ubuntu-latest
+    needs: [sast]
 
     steps:
       - name: Baixar o código
@@ -60,28 +88,119 @@ jobs:
         uses: actions/setup-node@v5
         with:
           node-version-file: .nvmrc
-          cache: npm
 
-      - name: Instalar dependências
-        run: npm ci
+      - name: Verificar vulnerabilidades nas dependências
+        run: npm audit --audit-level=high
 
-      - name: Compilar o projeto
-        run: npm run build
-
-      - name: Salvar o artefato
-        uses: actions/upload-artifact@v5
-        with:
-          name: dist
-          path: dist
-
+  # 5. Docker Build: gera a imagem e salva como artefato
   docker:
-    name: Docker
+    name: Docker Build
     runs-on: ubuntu-latest
-    needs: [lint, test]
+    needs: [sca]
 
     steps:
       - name: Baixar o código
         uses: actions/checkout@v5
 
       - name: Construir a imagem
-        run: docker build -t faculdade-ava1-api .
+        run: docker build -t faculdade-ava1-api:latest .
+
+      - name: Salvar a imagem em arquivo
+        run: docker save -o imagem.tar faculdade-ava1-api:latest
+
+      - name: Salvar a imagem como artefato
+        uses: actions/upload-artifact@v5
+        with:
+          name: imagem-docker
+          path: imagem.tar
+
+  # 6. Scan da imagem: procura CVEs na imagem inteira
+  scan-imagem:
+    name: Scan da imagem (Trivy)
+    runs-on: ubuntu-latest
+    needs: [docker]
+
+    steps:
+      - name: Baixar a imagem
+        uses: actions/download-artifact@v5
+        with:
+          name: imagem-docker
+
+      - name: Rodar o Trivy
+        run: |
+          docker run --rm -v "$PWD:/work" aquasec/trivy image \
+            --input /work/imagem.tar \
+            --severity HIGH,CRITICAL \
+            --exit-code 1 \
+            --ignore-unfixed
+
+  # 7 e 8. Deploy de Teste + DAST
+  dast:
+    name: Deploy de Teste + DAST (OWASP ZAP)
+    runs-on: ubuntu-latest
+    needs: [scan-imagem]
+
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v5
+
+      - name: Baixar a imagem
+        uses: actions/download-artifact@v5
+        with:
+          name: imagem-docker
+
+      - name: Carregar a imagem
+        run: docker load -i imagem.tar
+
+      - name: Deploy de Teste
+        run: |
+          docker network create dast
+          docker run -d --name api --network dast faculdade-ava1-api:latest
+          sleep 5
+
+      - name: Rodar o ZAP
+        run: |
+          chmod 777 .zap
+          docker run --rm --network dast -v "$PWD/.zap:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py -t http://api:3000/products -c rules.tsv -r relatorio-zap.html
+
+      - name: Salvar o relatório do ZAP
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: relatorio-zap
+          path: .zap/relatorio-zap.html
+
+  # 9. Deploy: só na branch main
+  deploy:
+    name: Deploy (Kubernetes)
+    runs-on: ubuntu-latest
+    needs: [dast]
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v5
+
+      - name: Baixar a imagem
+        uses: actions/download-artifact@v5
+        with:
+          name: imagem-docker
+
+      - name: Criar o cluster Kubernetes (kind)
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: devops
+
+      - name: Carregar a imagem no cluster
+        run: kind load image-archive imagem.tar --name devops
+
+      - name: Aplicar os manifestos
+        run: kubectl apply -f infrastructure/kubernetes/
+
+      - name: Aguardar o deploy
+        run: kubectl rollout status deployment/api --timeout=120s
+
+      - name: Mostrar os pods
+        run: kubectl get pods -o wide

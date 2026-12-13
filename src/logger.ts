@@ -1,3 +1,5 @@
+import {mask} from "./mask";
+
 type LogLevel = "INFO" | "WARN" | "ERROR";
 
 type LogData = {
@@ -14,8 +16,8 @@ export function log(data: LogData) {
     level: data.level,
     action: data.action,
     error_code: data.error_code,
-    message: data.message,
-    stack: data.stack,
+    message: mask(data.message),
+    stack: data.stack ? mask(data.stack) : undefined,
   };
 
   console.log(JSON.stringify(entry));
