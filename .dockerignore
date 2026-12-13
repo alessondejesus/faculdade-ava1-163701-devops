@@ -1,3 +1,9 @@
 node_modules
 dist
 .git
+.idea
+.zap
+infrastructure
+observability
+docs
+tests
