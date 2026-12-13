@@ -34,12 +34,13 @@ O playbook prepara o ambiente:
 
 Tudo fica em `deployment.yaml`:
 
-| Requisito       | Como foi atendido                              |
-| --------------- | ---------------------------------------------- |
-| Réplicas        | `replicas: 1`                                  |
-| Serviço         | `Service` NodePort apontando para a porta 3000 |
-| Configuração    | variável `NODE_ENV` via `env`                  |
-| Disponibilidade | `livenessProbe` em `/products`                 |
+| Requisito            | Como foi atendido                                        |
+| -------------------- | -------------------------------------------------------- |
+| Réplicas             | `replicas: 3`                                            |
+| Estratégia de deploy | `RollingUpdate` (`maxSurge: 1`, `maxUnavailable: 0`)     |
+| Serviço              | `Service` NodePort apontando para a porta 3000           |
+| Configuração         | variável `NODE_ENV` via `env`                            |
+| Disponibilidade      | `livenessProbe` e `readinessProbe` em `/products`        |
 
 ## 5. Escalabilidade
 

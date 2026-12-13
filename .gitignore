@@ -3,3 +3,5 @@ dist
 .idea
 .terraform
 *.tfstate*
+.zap/*
+!.zap/rules.tsv
